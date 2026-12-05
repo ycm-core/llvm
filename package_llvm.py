@@ -216,7 +216,12 @@ def BuildLlvm( build_dir,
       # A release build implies LLVM_ENABLE_ASSERTIONS=OFF.
       '-DCMAKE_BUILD_TYPE=Release',
       '-DCMAKE_INSTALL_PREFIX={}'.format( install_dir ),
-      '-DLLVM_ENABLE_PROJECTS=clang;clang-tools-extra;openmp',
+      '-DLLVM_ENABLE_PROJECTS=clang;clang-tools-extra',
+      # Since LLVM 23, openmp can only be built as a runtime, which is built
+      # with the just-built clang, so we can only do that when it can run here.
+      # We only need it for omp.h etc. in the clang resource headers, which
+      # ycmd takes from the arm64-apple-darwin package (a native build).
+      *( [ '-DLLVM_ENABLE_RUNTIMES=openmp' ] if host == target else [] ),
       '-DLLVM_DEFAULT_TARGET_TRIPLE={}'.format( target ),
       '-DLLVM_TARGETS_TO_BUILD=all',
       '-DLLVM_TABLEGEN={}'.format(

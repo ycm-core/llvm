@@ -440,6 +440,23 @@ def PrepareBundleLZMA( cache_dir, llvm_package, download_url, temp_dir ):
                                temp_dir )
 
 
+def ExtractMSI( archive, destination ):
+  # apt-get install msitools / brew install msitools
+  executable = find_executable( 'msiextract' )
+  if not executable:
+    raise RuntimeError( 'msiextract (from msitools) is required to extract '
+                        f'{ archive }' )
+  subprocess.check_call( [ executable, '-C', destination, archive ],
+                         stdout = subprocess.PIPE )
+
+  # The files are under the install directory, e.g. "Program Files/LLVM", so
+  # find the directory containing bin/
+  for root, dirs, files in os.walk( destination ):
+    if 'bin' in dirs and os.path.isdir( os.path.join( root, 'bin' ) ):
+      return root
+  raise RuntimeError( f'No bin directory found in { archive }' )
+
+
 def PrepareBundleNSIS( cache_dir, llvm_package, download_url, temp_dir ):
   archive = None
   if cache_dir:
@@ -457,6 +474,8 @@ def PrepareBundleNSIS( cache_dir, llvm_package, download_url, temp_dir ):
       f.write( compressed_data )
     print( 'Extracting {}'.format( llvm_package ) )
 
+  if archive.endswith( '.msi' ):
+    return ExtractMSI( archive, temp_dir )
   return Extract7Z( llvm_package, archive, temp_dir )
 
 
@@ -478,10 +497,23 @@ def BundleAndUpload( args, temp_dir, output_dir, os_name, download_data,
                                        download_url,
                                        temp_dir )
     elif download_data[ 'format' ] == 'nsis':
-      package_dir = PrepareBundleNSIS( args.from_cache,
-                                       llvm_package,
-                                       download_url,
-                                       temp_dir )
+      try:
+        package_dir = PrepareBundleNSIS( args.from_cache,
+                                         llvm_package,
+                                         download_url,
+                                         temp_dir )
+      except requests.exceptions.HTTPError as error:
+        # Since LLVM 23 (or so), the Windows installers are MSIs
+        if error.response.status_code != 404:
+          raise
+        llvm_package = os.path.splitext( llvm_package )[ 0 ] + '.msi'
+        download_url = download_data[ 'url' ].format(
+          llvm_version = args.version,
+          llvm_package = llvm_package )
+        package_dir = PrepareBundleNSIS( args.from_cache,
+                                         llvm_package,
+                                         download_url,
+                                         temp_dir )
     else:
       raise AssertionError( 'Format not yet implemented: {}'.format(
         download_data[ 'format' ] ) )
