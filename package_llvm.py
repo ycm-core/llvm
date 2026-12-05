@@ -188,6 +188,26 @@ def GetGeneratorArgs():
   return shutil.which( 'ninja' ) and [ '-G', 'Ninja' ] or []
 
 
+def GetOpenMPArgs( host, target ):
+  # Since LLVM 23, openmp can only be built as a runtime, which is built
+  # with the just-built clang, so we can only do that when it can run here.
+  # We only need it for omp.h etc. in the clang resource headers, which
+  # ycmd takes from the arm64-apple-darwin package (a native build).
+  if host != target:
+    return []
+  args = [ '-DLLVM_ENABLE_RUNTIMES=openmp' ]
+  if platform.system() == 'Darwin':
+    # We don't build compiler-rt, so the just-built clang has no builtins
+    # library, and libomp needs some (e.g. __divdc3). Use Xcode's.
+    resource_dir = subprocess.check_output(
+      [ 'xcrun', 'clang', '-print-resource-dir' ] ).decode().strip()
+    builtins = os.path.join( resource_dir, 'lib', 'darwin', 'libclang_rt.osx.a' )
+    if not os.path.exists( builtins ):
+      sys.exit( f'Cannot find the compiler-rt builtins at { builtins }' )
+    args.append( f'-DLIBOMP_LIBFLAGS={ builtins }' )
+  return args
+
+
 def GetCacheArgs( build_dir ):
   return shutil.which( 'ccache' ) and [
       '-DLLVM_CCACHE_BUILD=ON',
@@ -217,11 +237,7 @@ def BuildLlvm( build_dir,
       '-DCMAKE_BUILD_TYPE=Release',
       '-DCMAKE_INSTALL_PREFIX={}'.format( install_dir ),
       '-DLLVM_ENABLE_PROJECTS=clang;clang-tools-extra',
-      # Since LLVM 23, openmp can only be built as a runtime, which is built
-      # with the just-built clang, so we can only do that when it can run here.
-      # We only need it for omp.h etc. in the clang resource headers, which
-      # ycmd takes from the arm64-apple-darwin package (a native build).
-      *( [ '-DLLVM_ENABLE_RUNTIMES=openmp' ] if host == target else [] ),
+      *GetOpenMPArgs( host, target ),
       '-DLLVM_DEFAULT_TARGET_TRIPLE={}'.format( target ),
       '-DLLVM_TARGETS_TO_BUILD=all',
       '-DLLVM_TABLEGEN={}'.format(
